@@ -1,0 +1,13 @@
+# Never commit game binaries, backups, or copyrighted game assets
+*.exe
+*.exe.bak
+*.bak
+*.tmp
+*.dll
+*.jpg
+*.jpeg
+*.png
+*.eng
+*.inf
+*.ini
+DATA/
