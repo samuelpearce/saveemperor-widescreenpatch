@@ -37,6 +37,9 @@
 .PARAMETER NoWindowFix
     Skip applying the windowed-mode fix (applied by default on supported English editions).
 
+.PARAMETER NoDpiFix
+    Skip setting the Windows High-DPI scaling override (HIGHDPIAWARE) for Emperor.exe.
+
 .PARAMETER ResizeMenuImages
     Also back up and resize the 15 DATA\*.jpg menu and world-map background images using
     Windows System.Drawing so menus fill the widescreen resolution cleanly.
@@ -78,6 +81,9 @@ param(
 
     [Parameter(Mandatory = $false)]
     [switch]$NoWindowFix,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$NoDpiFix,
 
     [Parameter(Mandatory = $false)]
     [switch]$ResizeMenuImages,
@@ -658,25 +664,26 @@ function Prompt-ForEmperorExe {
 function New-BottomBarAssemblyTemplate {
     param([uint32]$UiDrawContextConst)
     [byte[]]$code = @(
-        0xBB, 0x00, 0x00, 0x00, 0x00,       # mov ebx, <viewportWidth>     [1..4]
-        0x81, 0xEB, 0x1E, 0x03, 0x00, 0x00, # sub ebx, 798 (0x31E)
-        0xB9, 0x00, 0x00, 0x00, 0x00,       # mov ecx, <UiDrawContextConst>[12..15]
-        0x6A, 0x00,                         # push 0
-        0x6A, 0x00,                         # push 0
-        0x6A, 0x00,                         # push 0
-        0x68, 0x00, 0x00, 0x00, 0x00,       # push <viewportAndMenubarH>   [23..26]
-        0x53,                               # push ebx
-        0x68, 0xD6, 0x02, 0x00, 0x00,       # push 0x2D6 (bottom border bar)
-        0xE8, 0x00, 0x00, 0x00, 0x00,       # call <DrawFunction1>         [34..37]
-        0x50,                               # push eax
-        0xE8, 0x00, 0x00, 0x00, 0x00,       # call <DrawFunction2>         [40..43]
-        0x83, 0xC4, 0x18,                   # add esp, 0x18
-        0x83, 0xFB, 0x00,                   # cmp ebx, 0
-        0x7F, 0xD1,                         # jg -47
-        0xBB, 0x01, 0x00, 0x00, 0x00,       # mov ebx, 1
-        0xEB, 0x00                          # jmp <FinalJumpDest>          [58]
+        0x53,                               # 0:  push ebx (preserve callee-saved EBX)
+        0xBB, 0x00, 0x00, 0x00, 0x00,       # 1:  mov ebx, <viewportWidth>     [2..5]
+        0x81, 0xEB, 0x1E, 0x03, 0x00, 0x00, # 6:  sub ebx, 798 (0x31E)
+        0xB9, 0x00, 0x00, 0x00, 0x00,       # 12: mov ecx, <UiDrawContextConst>[13..16]
+        0x6A, 0x00,                         # 17: push 0
+        0x6A, 0x00,                         # 19: push 0
+        0x6A, 0x00,                         # 21: push 0
+        0x68, 0x00, 0x00, 0x00, 0x00,       # 23: push <bottomBarY>            [24..27]
+        0x53,                               # 28: push ebx
+        0x68, 0xD6, 0x02, 0x00, 0x00,       # 29: push 0x2D6 (bottom border bar)
+        0xE8, 0x00, 0x00, 0x00, 0x00,       # 34: call <DrawFunction1>         [35..38]
+        0x50,                               # 39: push eax
+        0xE8, 0x00, 0x00, 0x00, 0x00,       # 40: call <DrawFunction2>         [41..44]
+        0x83, 0xC4, 0x18,                   # 45: add esp, 0x18
+        0x83, 0xFB, 0x00,                   # 48: cmp ebx, 0
+        0x7F, 0xD1,                         # 51: jg -47 (-> offset 6)
+        0x5B,                               # 53: pop ebx
+        0xEB, 0x00                          # 54: jmp <FinalJumpDest>          [55]
     )
-    Write-UInt32LE -Buffer $code -Offset 12 -Value $UiDrawContextConst
+    Write-UInt32LE -Buffer $code -Offset 13 -Value $UiDrawContextConst
     return ,$code
 }
 
@@ -685,71 +692,118 @@ function New-UiFillerAssemblyTemplate {
         [uint32]$UiDrawContextConst,
         [uint32]$OverwrittenEcxMemAddr
     )
+    # Uses callee-saved EDI for Y and EBX for X (both preserved via push/pop) so
+    # no hardcoded global scratch address is touched across any game edition.
     [byte[]]$code = @(
+        # Prologue
+        0x53,                               # 0:   push ebx
+        0x57,                               # 1:   push edi
+
         # Top/bottom menubar gap filler (tile 0x27E, 798x39)
-        0xB8, 0x00, 0x00, 0x00, 0x00,       # mov eax, <ResHeight - 39>    [1..4]
-        0xBB, 0x00, 0x00, 0x00, 0x00,       # mov ebx, <viewportWidth>     [6..9]
-        0x81, 0xEB, 0x1E, 0x03, 0x00, 0x00, # sub ebx, 798
-        0xA3, 0xB0, 0x8C, 0x3F, 0x01,       # mov [0x013F8CB0], eax
-        0xB9, 0x00, 0x00, 0x00, 0x00,       # mov ecx, <UiDrawContextConst>[22..25]
-        0x6A, 0x00,                         # push 0
-        0x6A, 0x00,                         # push 0
-        0x6A, 0x00,                         # push 0
-        0x50,                               # push eax
-        0x53,                               # push ebx
-        0x68, 0x7E, 0x02, 0x00, 0x00,       # push 0x27E (menubar tile)
-        0xE8, 0x00, 0x00, 0x00, 0x00,       # call <DrawFunction1>         [40..43]
-        0x50,                               # push eax
-        0xE8, 0x00, 0x00, 0x00, 0x00,       # call <DrawFunction2>         [46..49]
-        0x83, 0xC4, 0x18,                   # add esp, 0x18
-        0xA1, 0xB0, 0x8C, 0x3F, 0x01,       # mov eax, [0x013F8CB0]
-        0x3D, 0x00, 0x00, 0x00, 0x00,       # cmp eax, <vpH - 30>          [59..62]
-        0x7C, 0x0A,                         # jl +10
-        0x83, 0xFB, 0x00,                   # cmp ebx, 0
-        0x7F, 0xC4,                         # jg -60
-        0x83, 0xE8, 0x17,                   # sub eax, 23
-        0xEB, 0xBA,                         # jmp -70
-        0x3D, 0x00, 0x00, 0x00, 0x00,       # cmp eax, 0
-        0x74, 0x07,                         # je +7
-        0xB8, 0x00, 0x00, 0x00, 0x00,       # mov eax, 0
-        0xEB, 0xAC,                         # jmp -84
-        0x81, 0xFB, 0x1E, 0x03, 0x00, 0x00, # cmp ebx, 798
-        0x7D, 0xA9,                         # jge -87
+        0xBF, 0x00, 0x00, 0x00, 0x00,       # 2:   mov edi, <menubarStartY>    [3..6]
+        0xBB, 0x00, 0x00, 0x00, 0x00,       # 7:   mov ebx, <viewportWidth>    [8..11]
+        0x81, 0xEB, 0x1E, 0x03, 0x00, 0x00, # 12:  sub ebx, 798
+        0xB9, 0x00, 0x00, 0x00, 0x00,       # 18:  mov ecx, <UiDrawContext>    [19..22]
+        0x6A, 0x00,                         # 23:  push 0
+        0x6A, 0x00,                         # 25:  push 0
+        0x6A, 0x00,                         # 27:  push 0
+        0x57,                               # 29:  push edi
+        0x53,                               # 30:  push ebx
+        0x68, 0x7E, 0x02, 0x00, 0x00,       # 31:  push 0x27E (menubar tile)
+        0xE8, 0x00, 0x00, 0x00, 0x00,       # 36:  call <DrawFunction1>        [37..40]
+        0x50,                               # 41:  push eax
+        0xE8, 0x00, 0x00, 0x00, 0x00,       # 42:  call <DrawFunction2>        [43..46]
+        0x83, 0xC4, 0x18,                   # 47:  add esp, 0x18
+        0x81, 0xFF, 0x00, 0x00, 0x00, 0x00, # 50:  cmp edi, <menubarStopY>     [52..55]
+        0x7C, 0x1F,                         # 56:  jl +31 (-> 89: top bar check)
+        0x83, 0xFB, 0x00,                   # 58:  cmp ebx, 0
+        0x7F, 0xCD,                         # 61:  jg -51 (-> 12: next X)
+        0x81, 0xFF, 0x00, 0x00, 0x00, 0x00, # 63:  cmp edi, <menubarStopY>     [65..68]
+        0x74, 0x16,                         # 69:  je +22 (-> 93: switch to y=0)
+        0x83, 0xEF, 0x17,                   # 71:  sub edi, 23
+        0x81, 0xFF, 0x00, 0x00, 0x00, 0x00, # 74:  cmp edi, <menubarStopY>     [76..79]
+        0x7D, 0xB5,                         # 80:  jge -75 (-> 7: next row)
+        0xBF, 0x00, 0x00, 0x00, 0x00,       # 82:  mov edi, <menubarStopY>     [83..86] (clamp final row)
+        0xEB, 0xAE,                         # 87:  jmp -82 (-> 7: next row)
+        0x85, 0xFF,                         # 89:  test edi, edi
+        0x74, 0x04,                         # 91:  je +4 (-> 97: top bar X check)
+        0x33, 0xFF,                         # 93:  xor edi, edi
+        0xEB, 0xA6,                         # 95:  jmp -90 (-> 7: top bar row)
+        0x81, 0xFB, 0x1E, 0x03, 0x00, 0x00, # 97:  cmp ebx, 798
+        0x7D, 0xA3,                         # 103: jge -93 (-> 12: next top X)
 
         # Right/bottom sidebar filler (tile 0x274, 226x310)
-        0xB8, 0xCA, 0x01, 0x00, 0x00,       # mov eax, 458 (0x1CA)
-        0xBB, 0x00, 0x00, 0x00, 0x00,       # mov ebx, <viewportWidth>     [103..106]
-        0x05, 0x36, 0x01, 0x00, 0x00,       # add eax, 310 (0x136)
-        0xA3, 0xB0, 0x8C, 0x3F, 0x01,       # mov [0x013F8CB0], eax
-        0xB9, 0x00, 0x00, 0x00, 0x00,       # mov ecx, <UiDrawContextConst>[118..121]
-        0x6A, 0x00,                         # push 0
-        0x6A, 0x00,                         # push 0
-        0x6A, 0x00,                         # push 0
-        0x50,                               # push eax
-        0x53,                               # push ebx
-        0x68, 0x74, 0x02, 0x00, 0x00,       # push 0x274 (sidebar filler)
-        0xE8, 0x00, 0x00, 0x00, 0x00,       # call <DrawFunction1>         [136..139]
-        0x50,                               # push eax
-        0xE8, 0x00, 0x00, 0x00, 0x00,       # call <DrawFunction2>         [142..145]
-        0x83, 0xC4, 0x18,                   # add esp, 0x18
-        0xA1, 0xB0, 0x8C, 0x3F, 0x01,       # mov eax, [0x013F8CB0]
-        0x81, 0xFB, 0x00, 0x00, 0x00, 0x00, # cmp ebx, <ResWidth>          [156..159]
-        0x7F, 0x14,                         # jg +20
-        0x3D, 0x00, 0x00, 0x00, 0x00,       # cmp eax, <ResHeight - 310>   [163..166]
-        0x7C, 0xC2,                         # jl -62
-        0x81, 0xC3, 0xE2, 0x00, 0x00, 0x00, # add ebx, 226 (0xE2)
-        0xB8, 0x00, 0x00, 0x00, 0x00,       # mov eax, 0
-        0xEB, 0xBA,                         # jmp -70
+        0xBF, 0xCA, 0x01, 0x00, 0x00,       # 105: mov edi, 458 (0x1CA)
+        0xBB, 0x00, 0x00, 0x00, 0x00,       # 110: mov ebx, <viewportWidth>    [111..114]
+        0x81, 0xC7, 0x36, 0x01, 0x00, 0x00, # 115: add edi, 310 (0x136)
+        0x81, 0xFB, 0x00, 0x00, 0x00, 0x00, # 121: cmp ebx, <ResWidth>         [123..126]
+        0x7D, 0x32,                         # 127: jge +50 (-> 179: epilogue)
+        0xB9, 0x00, 0x00, 0x00, 0x00,       # 129: mov ecx, <UiDrawContext>    [130..133]
+        0x6A, 0x00,                         # 134: push 0
+        0x6A, 0x00,                         # 136: push 0
+        0x6A, 0x00,                         # 138: push 0
+        0x57,                               # 140: push edi
+        0x53,                               # 141: push ebx
+        0x68, 0x74, 0x02, 0x00, 0x00,       # 142: push 0x274 (sidebar filler)
+        0xE8, 0x00, 0x00, 0x00, 0x00,       # 147: call <DrawFunction1>        [148..151]
+        0x50,                               # 152: push eax
+        0xE8, 0x00, 0x00, 0x00, 0x00,       # 153: call <DrawFunction2>        [154..157]
+        0x83, 0xC4, 0x18,                   # 158: add esp, 0x18
+        0x81, 0xFF, 0x00, 0x00, 0x00, 0x00, # 161: cmp edi, <ResHeight - 310>  [163..166]
+        0x7C, 0xCA,                         # 167: jl -54 (-> 115: next Y)
+        0x81, 0xC3, 0xE2, 0x00, 0x00, 0x00, # 169: add ebx, 226 (0xE2)
+        0x33, 0xFF,                         # 175: xor edi, edi
+        0xEB, 0xC6,                         # 177: jmp -58 (-> 121: check X)
 
-        # Restore overwritten instruction and jump back
-        0x33, 0xDB,                         # xor ebx, ebx
-        0x8B, 0x0D, 0x00, 0x00, 0x00, 0x00, # mov ecx, [<OverwrittenEcx>]  [186..189]
-        0xE9, 0x00, 0x00, 0x00, 0x00        # jmp <ReturnAddr>             [191..194]
+        # Epilogue: restore callee-saved registers, overwritten instruction, and jump back
+        0x5F,                               # 179: pop edi
+        0x5B,                               # 180: pop ebx
+        0x8B, 0x0D, 0x00, 0x00, 0x00, 0x00, # 181: mov ecx, [<OverwrittenEcx>] [183..186]
+        0xE9, 0x00, 0x00, 0x00, 0x00        # 187: jmp <ReturnAddr>            [188..191]
     )
-    Write-UInt32LE -Buffer $code -Offset 22  -Value $UiDrawContextConst
-    Write-UInt32LE -Buffer $code -Offset 118 -Value $UiDrawContextConst
-    Write-UInt32LE -Buffer $code -Offset 186 -Value $OverwrittenEcxMemAddr
+    Write-UInt32LE -Buffer $code -Offset 19  -Value $UiDrawContextConst
+    Write-UInt32LE -Buffer $code -Offset 130 -Value $UiDrawContextConst
+    Write-UInt32LE -Buffer $code -Offset 183 -Value $OverwrittenEcxMemAddr
     return ,$code
+}
+
+function Update-PeCodeSectionRawSize {
+    <#
+    .SYNOPSIS
+        Ensures the PE .text section's SizeOfRawData covers the injected code cave
+        (up to FileAlignment), so strict PE loaders / Wine / Proton map the cave
+        rather than zero-filling past an unaligned SizeOfRawData (e.g. GOG 0x3A7C26).
+    #>
+    param(
+        [byte[]]$ExeBytes,
+        [int]$CaveEndOffset
+    )
+    if ($ExeBytes.Length -lt 0x40) { return }
+    $peOff = [BitConverter]::ToInt32($ExeBytes, 0x3C)
+    if ($peOff -le 0 -or ($peOff + 24) -gt $ExeBytes.Length) { return }
+    if ($ExeBytes[$peOff] -ne 0x50 -or $ExeBytes[$peOff + 1] -ne 0x45) { return }
+
+    $numSections = [BitConverter]::ToUInt16($ExeBytes, $peOff + 6)
+    $optSize     = [BitConverter]::ToUInt16($ExeBytes, $peOff + 20)
+    $fileAlign   = [BitConverter]::ToUInt32($ExeBytes, $peOff + 24 + 36)
+    if ($fileAlign -eq 0) { return }
+
+    $secTableOff = $peOff + 24 + $optSize
+    for ($i = 0; $i -lt $numSections; $i++) {
+        $sOff = $secTableOff + ($i * 40)
+        if (($sOff + 40) -gt $ExeBytes.Length) { break }
+        $rawSize = [BitConverter]::ToUInt32($ExeBytes, $sOff + 16)
+        $rawPtr  = [BitConverter]::ToUInt32($ExeBytes, $sOff + 20)
+        $alignedEnd = $rawPtr + ([uint32][Math]::Ceiling($rawSize / [double]$fileAlign) * $fileAlign)
+        if ($CaveEndOffset -gt ($rawPtr + $rawSize) -and $CaveEndOffset -le $alignedEnd) {
+            $neededRaw = [uint32]($CaveEndOffset - $rawPtr)
+            $newRawSize = [uint32]([Math]::Ceiling($neededRaw / [double]$fileAlign) * $fileAlign)
+            if ($newRawSize -gt $rawSize -and ($rawPtr + $newRawSize) -le $ExeBytes.Length) {
+                Write-UInt32LE -Buffer $ExeBytes -Offset ($sOff + 16) -Value $newRawSize
+            }
+            break
+        }
+    }
 }
 
 function Apply-EmperorResolutionPatch {
@@ -803,14 +857,17 @@ function Apply-EmperorResolutionPatch {
     Write-UInt16LE $ExeBytes $tbl.SidebarLeftEdgeStartWidth $viewportWidth
 
     # 3. Bottom border bar extension assembly patch
+    #    Clamp Y to ResHeight - 8 so the 8px bottom border bar (0x2D6) stays on-screen when
+    #    viewportAndMenubarHeight == ResHeight (e.g. 720p, 900p, 1080p, 1440p, 4K).
     $bottomBarCode = New-BottomBarAssemblyTemplate -UiDrawContextConst $tbl.UiDrawContextConst
     $bbBase = $tbl.FixBottomBarInsertPoint
+    [uint16]$bottomBarY = [uint16][Math]::Min([int]$viewportAndMenubarHeight, [int]$ResHeight - 8)
 
-    Write-UInt16LE $bottomBarCode 1  $viewportWidth
-    Write-UInt16LE $bottomBarCode 23 $viewportAndMenubarHeight
-    Write-Int32LE  $bottomBarCode 34 ($tbl.DrawFunction1Address - ($bbBase + 38))
-    Write-Int32LE  $bottomBarCode 40 ($tbl.DrawFunction2Address - ($bbBase + 44))
-    $bottomBarCode[58] = [byte]($tbl.FixBottomBarFinalJumpDest - ($bbBase + $bottomBarCode.Length))
+    Write-UInt16LE $bottomBarCode 2  $viewportWidth
+    Write-UInt16LE $bottomBarCode 24 $bottomBarY
+    Write-Int32LE  $bottomBarCode 35 ($tbl.DrawFunction1Address - ($bbBase + 39))
+    Write-Int32LE  $bottomBarCode 41 ($tbl.DrawFunction2Address - ($bbBase + 45))
+    $bottomBarCode[55] = [byte]($tbl.FixBottomBarFinalJumpDest - ($bbBase + $bottomBarCode.Length))
 
     Write-BytesAt $ExeBytes $bbBase $bottomBarCode
 
@@ -839,19 +896,23 @@ function Apply-EmperorResolutionPatch {
     }
     $sidebarStopY = [Math]::Max(0, [int]$ResHeight - 310)
 
-    Write-Int32LE  $uiCode 1   $menubarStartY
-    Write-UInt16LE $uiCode 6   $viewportWidth
-    Write-Int32LE  $uiCode 40  ($tbl.DrawFunction1Address - ($uiCaveLoc + 44))
-    Write-Int32LE  $uiCode 46  ($tbl.DrawFunction2Address - ($uiCaveLoc + 50))
-    Write-Int32LE  $uiCode 59  $menubarStopY
-    Write-UInt16LE $uiCode 103 $viewportWidth
-    Write-Int32LE  $uiCode 136 ($tbl.DrawFunction1Address - ($uiCaveLoc + 140))
-    Write-Int32LE  $uiCode 142 ($tbl.DrawFunction2Address - ($uiCaveLoc + 146))
-    Write-UInt16LE $uiCode 156 $ResWidth
+    Write-Int32LE  $uiCode 3   $menubarStartY
+    Write-UInt16LE $uiCode 8   $viewportWidth
+    Write-Int32LE  $uiCode 37  ($tbl.DrawFunction1Address - ($uiCaveLoc + 41))
+    Write-Int32LE  $uiCode 43  ($tbl.DrawFunction2Address - ($uiCaveLoc + 47))
+    Write-Int32LE  $uiCode 52  $menubarStopY
+    Write-Int32LE  $uiCode 65  $menubarStopY
+    Write-Int32LE  $uiCode 76  $menubarStopY
+    Write-Int32LE  $uiCode 83  $menubarStopY
+    Write-UInt16LE $uiCode 111 $viewportWidth
+    Write-UInt16LE $uiCode 123 $ResWidth
+    Write-Int32LE  $uiCode 148 ($tbl.DrawFunction1Address - ($uiCaveLoc + 152))
+    Write-Int32LE  $uiCode 154 ($tbl.DrawFunction2Address - ($uiCaveLoc + 158))
     Write-Int32LE  $uiCode 163 $sidebarStopY
-    Write-Int32LE  $uiCode 191 (($uiJumpLoc + 6) - ($uiCaveLoc + 195))
+    Write-Int32LE  $uiCode 188 (($uiJumpLoc + 6) - ($uiCaveLoc + 192))
 
     Write-BytesAt $ExeBytes $uiCaveLoc $uiCode
+    Update-PeCodeSectionRawSize -ExeBytes $ExeBytes -CaveEndOffset ($uiCaveLoc + $uiCode.Length)
 
     # 5. Optional Windowed Mode fix (changes conditional jl 0x7C to unconditional jmp 0xEB)
     $windowFixApplied = $false
@@ -1073,6 +1134,54 @@ function Restore-MenuAndMapImages {
 }
 
 # ==============================================================================
+# 5b. Windows High-DPI Scaling Override (Fixes Mouse Click Offset on 125%-250%+ Displays)
+# ==============================================================================
+
+$AppCompatLayersRegPath = 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers'
+
+function Set-EmperorHighDpiAware {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    if (-not (Test-Path -LiteralPath $AppCompatLayersRegPath)) {
+        New-Item -Path $AppCompatLayersRegPath -Force | Out-Null
+    }
+    $existing = $null
+    try {
+        $existing = (Get-ItemProperty -LiteralPath $AppCompatLayersRegPath -Name $Path -ErrorAction SilentlyContinue).$Path
+    } catch { }
+
+    $tokens = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrWhiteSpace($existing)) {
+        foreach ($tok in ($existing -split '\s+')) {
+            if ($tok -and $tok -ne '~' -and $tok -ine 'HIGHDPIAWARE' -and $tok -ine 'DPIUNAWARE' -and $tok -ine 'GDIDPISCALING') {
+                $tokens.Add($tok)
+            }
+        }
+    }
+    $tokens.Add('HIGHDPIAWARE')
+    $newValue = '~ ' + ($tokens -join ' ')
+    Set-ItemProperty -LiteralPath $AppCompatLayersRegPath -Name $Path -Value $newValue -Type String
+    return $newValue
+}
+
+function Remove-EmperorHighDpiAware {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    if (-not (Test-Path -LiteralPath $AppCompatLayersRegPath)) { return }
+    $existing = $null
+    try {
+        $existing = (Get-ItemProperty -LiteralPath $AppCompatLayersRegPath -Name $Path -ErrorAction SilentlyContinue).$Path
+    } catch { }
+    if ([string]::IsNullOrWhiteSpace($existing)) { return }
+
+    $remaining = @($existing -split '\s+' | Where-Object { $_ -and $_ -ne '~' -and $_ -ine 'HIGHDPIAWARE' })
+    if ($remaining.Count -eq 0) {
+        Remove-ItemProperty -LiteralPath $AppCompatLayersRegPath -Name $Path -ErrorAction SilentlyContinue
+    }
+    else {
+        Set-ItemProperty -LiteralPath $AppCompatLayersRegPath -Name $Path -Value ('~ ' + ($remaining -join ' ')) -Type String
+    }
+}
+
+# ==============================================================================
 # 6. Main Workflow
 # ==============================================================================
 
@@ -1147,6 +1256,7 @@ if ($Restore) {
         throw "Restore verification failed! SHA-256 mismatch after copy."
     }
     Restore-MenuAndMapImages -GameDir $gameDir
+    Remove-EmperorHighDpiAware -Path $targetExe
     Write-Host "Successfully restored $targetExe (SHA-256 verified)." -ForegroundColor Green
     exit 0
 }
@@ -1229,6 +1339,7 @@ else {
         if ($choice -match '^[Rr]$') {
             Copy-Item -LiteralPath $backupExe -Destination $targetExe -Force
             Restore-MenuAndMapImages -GameDir $gameDir
+            Remove-EmperorHighDpiAware -Path $targetExe
             Write-Host "Restored original $targetExe from backup." -ForegroundColor Green
             exit 0
         }
@@ -1290,6 +1401,12 @@ catch {
 
 $patchedSha = Get-FileSha256 -Path $targetExe
 
+$dpiFixApplied = $false
+if (-not $NoDpiFix.IsPresent) {
+    Set-EmperorHighDpiAware -Path $targetExe | Out-Null
+    $dpiFixApplied = $true
+}
+
 if ($ResizeMenuImages) {
     Update-MenuAndMapImages `
         -GameDir $gameDir `
@@ -1306,6 +1423,7 @@ Write-Host "  Edition         : $($sourceInfo.DisplayName)"
 Write-Host "  Resolution      : ${targetWidth}x${targetHeight}"
 Write-Host "  City Viewport   : $($patchResult.ViewportWidth)x$($patchResult.ViewportAndMenubarHeight) (mult W=$($patchResult.WidthMultiplier), H=$($patchResult.HeightMultiplier))"
 Write-Host "  Windowed Fix    : $($patchResult.WindowFixApplied)"
+Write-Host "  High-DPI Fix    : $dpiFixApplied (Windows scaling overridden for Emperor.exe)"
 Write-Host "  Backup SHA-256  : $($sourceInfo.Sha256)"
 Write-Host "  Patched SHA-256 : $patchedSha"
 Write-Host ''
