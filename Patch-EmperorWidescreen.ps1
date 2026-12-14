@@ -1197,6 +1197,42 @@ $KnownWonLobbyOriginalSha256 = 'B27827B859DB53074EC89C37313D3DF9FBCEE69FE552E0DB
 $WonLobbyOldDirServers       = "DirServer: Emperor.m1.sierra.com:15106`r`nDirServer: Emperor.m2.sierra.com:15106`r`nDirServer: Emperor.m3.sierra.com:15106"
 $WonLobbyNewDirServer        = 'DirServer: saveemperor.samuel.me.uk:15106'
 
+# Embedded saveemperor.samuel.me.uk WON verifier public key (_wonkver.pub, 225 bytes)
+$EmbeddedWonKverPubBase64    = 'MIHeAkEAnJ8HdFuBHGZarG0Iy82aL86tkd4uoC0VJ5Qf5S60WuWUtHsVDtto4KSsF+jdx7hAwMjR09lkPE7zrqOLsoj/FQIVALl2H2sA3YSqToVq4uyn0y6iiRFxAkAaD+2TmBJa2EvzHNsL8++iK566mkh1Vu5Bsokmns69O/JjHw/aBsFnhqO77k70GXu/BvRHSO30wEJXgWQyJYHNAkAtD0BirRvygTF+ZBBKngzU5k+Mu7uKbx8LBrrcIoRde1V2qnefcRftBW5iAkhbQbz7MdVvlIC5epeNAzXM6Sui'
+$EmbeddedWonKverPubSha256    = 'D033FD63F9457AE81242CAD7E40D71F9937B003603B259A099D83B57ADB105ED'
+
+function Install-WonPublicKey {
+    param([Parameter(Mandatory = $true)][string]$GameDir)
+
+    $pubPath = Join-Path $GameDir '_wonkver.pub'
+    $bakPath = "$pubPath.bak"
+
+    # Back up any pre-existing different _wonkver.pub before overwriting
+    if ((Test-Path -LiteralPath $pubPath -PathType Leaf) -and -not (Test-Path -LiteralPath $bakPath -PathType Leaf)) {
+        $existingSha = Get-FileSha256 -Path $pubPath
+        if ($existingSha -ne $EmbeddedWonKverPubSha256) {
+            Copy-Item -LiteralPath $pubPath -Destination $bakPath -Force
+        }
+    }
+
+    $pubBytes = [Convert]::FromBase64String($EmbeddedWonKverPubBase64)
+    $tmpPath  = "$pubPath.tmp"
+    try {
+        [System.IO.File]::WriteAllBytes($tmpPath, $pubBytes)
+        Move-Item -LiteralPath $tmpPath -Destination $pubPath -Force
+    }
+    catch {
+        if (Test-Path -LiteralPath $tmpPath) { Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue }
+        throw
+    }
+
+    $writtenSha = Get-FileSha256 -Path $pubPath
+    if ($writtenSha -ne $EmbeddedWonKverPubSha256) {
+        throw "_wonkver.pub write verification failed! Expected $EmbeddedWonKverPubSha256, got $writtenSha."
+    }
+    Write-Host "Installed _wonkver.pub public key in $GameDir (SHA-256 verified)." -ForegroundColor Green
+}
+
 function Update-WonLobbyConfig {
     param([Parameter(Mandatory = $true)][string]$GameDir)
 
@@ -1248,6 +1284,8 @@ function Update-WonLobbyConfig {
 
     $newSha = Get-FileSha256 -Path $cfgPath
     Write-Host "Patched WONLobby.cfg -> saveemperor.samuel.me.uk:15106 (backup: WONLobby.cfg.bak, new SHA-256: $newSha)." -ForegroundColor Green
+
+    Install-WonPublicKey -GameDir $GameDir
     return $true
 }
 
@@ -1255,10 +1293,23 @@ function Restore-WonLobbyConfig {
     param([Parameter(Mandatory = $true)][string]$GameDir)
     $cfgPath = Join-Path $GameDir 'WONLobby.cfg'
     $bakPath = "$cfgPath.bak"
-    if (-not (Test-Path -LiteralPath $bakPath -PathType Leaf)) { return }
+    if (Test-Path -LiteralPath $bakPath -PathType Leaf) {
+        Copy-Item -LiteralPath $bakPath -Destination $cfgPath -Force
+        Write-Host "Restored original WONLobby.cfg from $bakPath." -ForegroundColor Green
+    }
 
-    Copy-Item -LiteralPath $bakPath -Destination $cfgPath -Force
-    Write-Host "Restored original WONLobby.cfg from $bakPath." -ForegroundColor Green
+    $pubPath = Join-Path $GameDir '_wonkver.pub'
+    $pubBak  = "$pubPath.bak"
+    if (Test-Path -LiteralPath $pubBak -PathType Leaf) {
+        Copy-Item -LiteralPath $pubBak -Destination $pubPath -Force
+        Write-Host "Restored original _wonkver.pub from $pubBak." -ForegroundColor Green
+    }
+    elseif (Test-Path -LiteralPath $pubPath -PathType Leaf) {
+        if ((Get-FileSha256 -Path $pubPath) -eq $EmbeddedWonKverPubSha256) {
+            Remove-Item -LiteralPath $pubPath -Force
+            Write-Host "Removed installed _wonkver.pub from $GameDir." -ForegroundColor Green
+        }
+    }
 }
 
 # ==============================================================================
