@@ -826,9 +826,18 @@ function Apply-EmperorResolutionPatch {
         -UiDrawContextConst $tbl.UiDrawContextConst `
         -OverwrittenEcxMemAddr $tbl.OverwrittenEcxMemAddr
 
-    $menubarStartY = [Math]::Max(0, [int]$ResHeight - 39)
-    $menubarStopY  = [Math]::Max(0, [int]$viewportAndMenubarHeight - 30)
-    $sidebarStopY  = [Math]::Max(0, [int]$ResHeight - 310)
+    # Only draw bottom menubar filler rows when there is an actual gap >= 39px below the viewport
+    # (e.g. resolutions taller than 2560px where the height multiplier hits the 127 cap).
+    # Otherwise, start directly at y = 0 so no stray 39px menubar tile overlaps the bottom of the city viewport.
+    if (([int]$ResHeight - [int]$viewportAndMenubarHeight) -ge 39) {
+        $menubarStartY = [int]$ResHeight - 39
+        $menubarStopY  = [int]$viewportAndMenubarHeight
+    }
+    else {
+        $menubarStartY = 0
+        $menubarStopY  = 1
+    }
+    $sidebarStopY = [Math]::Max(0, [int]$ResHeight - 310)
 
     Write-Int32LE  $uiCode 1   $menubarStartY
     Write-UInt16LE $uiCode 6   $viewportWidth
