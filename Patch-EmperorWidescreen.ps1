@@ -40,24 +40,25 @@
 .PARAMETER NoDpiFix
     Skip setting the Windows High-DPI scaling override (HIGHDPIAWARE) for Emperor.exe.
 
-.PARAMETER ResizeMenuImages
-    Also back up and resize the 15 DATA\*.jpg menu and world-map background images using
-    Windows System.Drawing so menus fill the widescreen resolution cleanly.
+.PARAMETER NoResizeMenuImages
+    Skip backing up and updating the 15 DATA\*.jpg menu and world-map background images
+    (updated automatically by default whenever Emperor.exe is patched).
 
-.PARAMETER PatchWonLobby
-    Also verify WONLobby.cfg against its original SHA-256 hash, back it up to WONLobby.cfg.bak,
-    and update its DirServer entry to saveemperor.samuel.me.uk:15106.
+.PARAMETER NoWonLobby
+    Skip verifying, backing up, and updating WONLobby.cfg to saveemperor.samuel.me.uk:15106
+    (updated automatically by default whenever Emperor.exe is patched and the original hash matches).
 
 .PARAMETER Restore
-    Restore the original Emperor.exe (and backed-up DATA\*.jpg images if present) from backup.
+    Restore the original Emperor.exe, WONLobby.cfg, and backed-up DATA\*.jpg images from backup,
+    and remove the High-DPI registry override.
 
 .EXAMPLE
     .\Patch-EmperorWidescreen.ps1
     Launches the interactive wizard (auto-detects Emperor.exe and prompts for resolution).
 
 .EXAMPLE
-    .\Patch-EmperorWidescreen.ps1 -Preset 1080p -ResizeMenuImages
-    Auto-detects Emperor.exe, patches it for 1920x1080, and resizes menu/map JPGs from backup.
+    .\Patch-EmperorWidescreen.ps1 -Preset 1080p
+    Auto-detects Emperor.exe, patches it for 1920x1080, updates DATA\*.jpg and WONLobby.cfg, and applies High-DPI/windowed fixes.
 
 .EXAMPLE
     .\Patch-EmperorWidescreen.ps1 -ExePath "C:\GOG Games\Emperor - Rise of the Middle Kingdom\Emperor.exe" -Width 2560 -Height 1440
@@ -90,10 +91,10 @@ param(
     [switch]$NoDpiFix,
 
     [Parameter(Mandatory = $false)]
-    [switch]$ResizeMenuImages,
+    [switch]$NoResizeMenuImages,
 
     [Parameter(Mandatory = $false)]
-    [switch]$PatchWonLobby,
+    [switch]$NoWonLobby,
 
     [Parameter(Mandatory = $true, ParameterSetName = 'Restore')]
     [switch]$Restore
@@ -1446,20 +1447,6 @@ else {
             Write-Host 'Invalid selection. Please try again.' -ForegroundColor Red
         }
     }
-
-    if (-not $ResizeMenuImages) {
-        $resizeAns = Read-Host 'Also resize DATA\*.jpg menu & world map backgrounds to fit widescreen? [Y/n]'
-        if ([string]::IsNullOrWhiteSpace($resizeAns) -or $resizeAns -match '^[Yy]') {
-            $ResizeMenuImages = $true
-        }
-    }
-
-    if (-not $PatchWonLobby -and (Test-Path -LiteralPath (Join-Path $gameDir 'WONLobby.cfg') -PathType Leaf)) {
-        $wonAns = Read-Host 'Also update WONLobby.cfg to use saveemperor.samuel.me.uk:15106 (if original hash matches)? [Y/n]'
-        if ([string]::IsNullOrWhiteSpace($wonAns) -or $wonAns -match '^[Yy]') {
-            $PatchWonLobby = $true
-        }
-    }
 }
 
 # Step D: Patch from the verified backup and replace the original location
@@ -1495,7 +1482,7 @@ if (-not $NoDpiFix.IsPresent) {
     $dpiFixApplied = $true
 }
 
-if ($ResizeMenuImages) {
+if (-not $NoResizeMenuImages.IsPresent) {
     Update-MenuAndMapImages `
         -GameDir $gameDir `
         -ResWidth $targetWidth `
@@ -1504,7 +1491,7 @@ if ($ResizeMenuImages) {
 }
 
 $wonLobbyPatched = $false
-if ($PatchWonLobby) {
+if (-not $NoWonLobby.IsPresent) {
     $wonLobbyPatched = Update-WonLobbyConfig -GameDir $gameDir
 }
 

@@ -24,8 +24,8 @@ powershell -ExecutionPolicy Bypass -File .\Patch-EmperorWidescreen.ps1
 ### Command-line examples
 
 ```powershell
-# Auto-detect and patch for 1080p, plus update DATA\*.jpg menu and map backgrounds
-.\Patch-EmperorWidescreen.ps1 -Preset 1080p -ResizeMenuImages
+# Auto-detect and patch for 1080p (also updates DATA\*.jpg, WONLobby.cfg, windowed mode, and High-DPI)
+.\Patch-EmperorWidescreen.ps1 -Preset 1080p
 
 # Patch a specific install path for 1440p
 .\Patch-EmperorWidescreen.ps1 -ExePath "C:\GOG Games\Emperor - Rise of the Middle Kingdom\Emperor.exe" -Preset 1440p
@@ -33,7 +33,7 @@ powershell -ExecutionPolicy Bypass -File .\Patch-EmperorWidescreen.ps1
 # Patch for a custom resolution (e.g. 2880x1800)
 .\Patch-EmperorWidescreen.ps1 -Width 2880 -Height 1800
 
-# Restore the original Emperor.exe (and any backed-up DATA\*.jpg files)
+# Restore the original Emperor.exe, WONLobby.cfg, and any backed-up DATA\*.jpg files
 .\Patch-EmperorWidescreen.ps1 -Restore
 ```
 
@@ -78,8 +78,8 @@ For clarity, Emperor's right-hand sidebar artwork is hardcoded to 768px tall, so
 - **Executable (`Emperor.exe`):** Updates the `1024x768` display width/height, main menu viewport, top bar text and background alignment, city camera viewport render limit and tile multipliers, sidebar position and bottom buttons, and Empire Map button positions/hitboxes. It also injects x86 code into the unused code cave to extend the bottom border bar and fill top/sidebar UI gaps on wider screens.
 - **Windowed mode fix:** Enabled by default on English editions (pass `-NoWindowFix` to skip it).
 - **High-DPI scaling override (`HIGHDPIAWARE`):** Enabled by default (pass `-NoDpiFix` to skip it). Sets the per-executable Windows compatibility flag in `HKCU:\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers` so Windows ignores desktop scaling (such as 150% or 250% on a 4K screen) for `Emperor.exe` only. This stops mouse clicks from being offset without changing your Windows desktop scaling, and `-Restore` removes the flag again.
-- **Multiplayer lobby config (`-PatchWonLobby`):** Optional. Checks `WONLobby.cfg` against its original SHA-256 (`B27827B859DB53074EC89C37313D3DF9FBCEE69FE552E0DB09D10C306A186883`), backs it up to `WONLobby.cfg.bak`, and replaces the three defunct `Emperor.m1/m2/m3.sierra.com:15106` directory server lines with `DirServer: saveemperor.samuel.me.uk:15106`. If the file hash does not match, it is left untouched. `-Restore` restores it from `WONLobby.cfg.bak`.
-- **Menu and world map backgrounds (`-ResizeMenuImages`):** Optional. Backs up the 15 original `DATA\*.jpg` files into `DATA\.emperor-original-backup\` (never overwriting existing backups), then generates updated versions locally using Windows `System.Drawing`:
+- **Multiplayer lobby config (`WONLobby.cfg`):** Enabled by default whenever `Emperor.exe` is patched (pass `-NoWonLobby` to skip it). Checks `WONLobby.cfg` against its original SHA-256 (`B27827B859DB53074EC89C37313D3DF9FBCEE69FE552E0DB09D10C306A186883`), backs it up to `WONLobby.cfg.bak`, and replaces the three defunct `Emperor.m1/m2/m3.sierra.com:15106` directory server lines with `DirServer: saveemperor.samuel.me.uk:15106`. If the file hash does not match, it is left untouched. `-Restore` restores it from `WONLobby.cfg.bak`.
+- **Menu and world map backgrounds (`DATA\*.jpg`):** Enabled by default whenever `Emperor.exe` is patched (pass `-NoResizeMenuImages` to skip it). Backs up the 15 original `DATA\*.jpg` files into `DATA\.emperor-original-backup\` (never overwriting existing backups), then generates updated versions locally using Windows `System.Drawing`:
   - The 11 menu, frontend, victory/defeat, and scoreboard screens (`1024x768`) are kept at 1:1 scale and centred so clickable buttons stay aligned. On `China_FE_MainMenu.jpg`, the red brocade pattern is tiled seamlessly around the centred artwork.
   - The 4 world maps (`China_MapOfChina01.jpg` to `04.jpg`, `848x746`) are kept at 1:1 scale in the top-left corner so city markers stay aligned, with a sampled patch of the map's own wave-patterned blue sea tiled across the extra space.
   - The `800x600` loading and splash screens (`China_Load1.jpg` to `China_Load5.jpg` and `China_editor_splash.jpg`) are left untouched so the initial Loading text still displays properly.
