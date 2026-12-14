@@ -44,6 +44,10 @@
     Also back up and resize the 15 DATA\*.jpg menu and world-map background images using
     Windows System.Drawing so menus fill the widescreen resolution cleanly.
 
+.PARAMETER PatchWonLobby
+    Also verify WONLobby.cfg against its original SHA-256 hash, back it up to WONLobby.cfg.bak,
+    and update its DirServer entry to saveemperor.samuel.me.uk:15106.
+
 .PARAMETER Restore
     Restore the original Emperor.exe (and backed-up DATA\*.jpg images if present) from backup.
 
@@ -87,6 +91,9 @@ param(
 
     [Parameter(Mandatory = $false)]
     [switch]$ResizeMenuImages,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$PatchWonLobby,
 
     [Parameter(Mandatory = $true, ParameterSetName = 'Restore')]
     [switch]$Restore
@@ -1182,6 +1189,78 @@ function Remove-EmperorHighDpiAware {
 }
 
 # ==============================================================================
+# 5c. WONLobby.cfg Patching (SHA-256 Verified, Backup-As-Source)
+# ==============================================================================
+
+$KnownWonLobbyOriginalSha256 = 'B27827B859DB53074EC89C37313D3DF9FBCEE69FE552E0DB09D10C306A186883'
+$WonLobbyOldDirServers       = "DirServer: Emperor.m1.sierra.com:15106`r`nDirServer: Emperor.m2.sierra.com:15106`r`nDirServer: Emperor.m3.sierra.com:15106"
+$WonLobbyNewDirServer        = 'DirServer: saveemperor.samuel.me.uk:15106'
+
+function Update-WonLobbyConfig {
+    param([Parameter(Mandatory = $true)][string]$GameDir)
+
+    $cfgPath = Join-Path $GameDir 'WONLobby.cfg'
+    $bakPath = "$cfgPath.bak"
+
+    if (-not (Test-Path -LiteralPath $cfgPath -PathType Leaf) -and -not (Test-Path -LiteralPath $bakPath -PathType Leaf)) {
+        Write-Warning "WONLobby.cfg not found in $GameDir; skipping."
+        return $false
+    }
+
+    if (Test-Path -LiteralPath $bakPath -PathType Leaf) {
+        $bakSha = Get-FileSha256 -Path $bakPath
+        if ($bakSha -ne $KnownWonLobbyOriginalSha256) {
+            Write-Warning "Existing WONLobby.cfg.bak SHA-256 ($bakSha) does not match expected original ($KnownWonLobbyOriginalSha256); skipping WONLobby.cfg patch."
+            return $false
+        }
+    }
+    else {
+        $origSha = Get-FileSha256 -Path $cfgPath
+        if ($origSha -ne $KnownWonLobbyOriginalSha256) {
+            Write-Warning "WONLobby.cfg SHA-256 ($origSha) does not match expected original ($KnownWonLobbyOriginalSha256); leaving WONLobby.cfg untouched."
+            return $false
+        }
+        Copy-Item -LiteralPath $cfgPath -Destination $bakPath -Force
+        $bakSha = Get-FileSha256 -Path $bakPath
+        if ($bakSha -ne $origSha) {
+            throw "WONLobby.cfg backup verification failed!"
+        }
+    }
+
+    # Always patch from the verified backup as source
+    $rawText = [System.IO.File]::ReadAllText($bakPath, [System.Text.Encoding]::ASCII)
+    if (-not $rawText.Contains($WonLobbyOldDirServers)) {
+        Write-Warning "Expected DirServer block not found in WONLobby.cfg.bak; skipping."
+        return $false
+    }
+
+    $patchedText = $rawText.Replace($WonLobbyOldDirServers, $WonLobbyNewDirServer)
+    $tmpPath = "$cfgPath.tmp"
+    try {
+        [System.IO.File]::WriteAllText($tmpPath, $patchedText, [System.Text.Encoding]::ASCII)
+        Move-Item -LiteralPath $tmpPath -Destination $cfgPath -Force
+    }
+    catch {
+        if (Test-Path -LiteralPath $tmpPath) { Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue }
+        throw
+    }
+
+    $newSha = Get-FileSha256 -Path $cfgPath
+    Write-Host "Patched WONLobby.cfg -> saveemperor.samuel.me.uk:15106 (backup: WONLobby.cfg.bak, new SHA-256: $newSha)." -ForegroundColor Green
+    return $true
+}
+
+function Restore-WonLobbyConfig {
+    param([Parameter(Mandatory = $true)][string]$GameDir)
+    $cfgPath = Join-Path $GameDir 'WONLobby.cfg'
+    $bakPath = "$cfgPath.bak"
+    if (-not (Test-Path -LiteralPath $bakPath -PathType Leaf)) { return }
+
+    Copy-Item -LiteralPath $bakPath -Destination $cfgPath -Force
+    Write-Host "Restored original WONLobby.cfg from $bakPath." -ForegroundColor Green
+}
+
+# ==============================================================================
 # 6. Main Workflow
 # ==============================================================================
 
@@ -1256,6 +1335,7 @@ if ($Restore) {
         throw "Restore verification failed! SHA-256 mismatch after copy."
     }
     Restore-MenuAndMapImages -GameDir $gameDir
+    Restore-WonLobbyConfig -GameDir $gameDir
     Remove-EmperorHighDpiAware -Path $targetExe
     Write-Host "Successfully restored $targetExe (SHA-256 verified)." -ForegroundColor Green
     exit 0
@@ -1339,6 +1419,7 @@ else {
         if ($choice -match '^[Rr]$') {
             Copy-Item -LiteralPath $backupExe -Destination $targetExe -Force
             Restore-MenuAndMapImages -GameDir $gameDir
+            Restore-WonLobbyConfig -GameDir $gameDir
             Remove-EmperorHighDpiAware -Path $targetExe
             Write-Host "Restored original $targetExe from backup." -ForegroundColor Green
             exit 0
@@ -1370,6 +1451,13 @@ else {
         $resizeAns = Read-Host 'Also resize DATA\*.jpg menu & world map backgrounds to fit widescreen? [Y/n]'
         if ([string]::IsNullOrWhiteSpace($resizeAns) -or $resizeAns -match '^[Yy]') {
             $ResizeMenuImages = $true
+        }
+    }
+
+    if (-not $PatchWonLobby -and (Test-Path -LiteralPath (Join-Path $gameDir 'WONLobby.cfg') -PathType Leaf)) {
+        $wonAns = Read-Host 'Also update WONLobby.cfg to use saveemperor.samuel.me.uk:15106 (if original hash matches)? [Y/n]'
+        if ([string]::IsNullOrWhiteSpace($wonAns) -or $wonAns -match '^[Yy]') {
+            $PatchWonLobby = $true
         }
     }
 }
@@ -1415,6 +1503,11 @@ if ($ResizeMenuImages) {
         -ViewportWidth $patchResult.ViewportWidth
 }
 
+$wonLobbyPatched = $false
+if ($PatchWonLobby) {
+    $wonLobbyPatched = Update-WonLobbyConfig -GameDir $gameDir
+}
+
 Write-Host ''
 Write-Host 'Patch completed successfully!' -ForegroundColor Green
 Write-Host "  Target File     : $targetExe"
@@ -1424,6 +1517,7 @@ Write-Host "  Resolution      : ${targetWidth}x${targetHeight}"
 Write-Host "  City Viewport   : $($patchResult.ViewportWidth)x$($patchResult.ViewportAndMenubarHeight) (mult W=$($patchResult.WidthMultiplier), H=$($patchResult.HeightMultiplier))"
 Write-Host "  Windowed Fix    : $($patchResult.WindowFixApplied)"
 Write-Host "  High-DPI Fix    : $dpiFixApplied (Windows scaling overridden for Emperor.exe)"
+Write-Host "  WONLobby.cfg    : $wonLobbyPatched"
 Write-Host "  Backup SHA-256  : $($sourceInfo.Sha256)"
 Write-Host "  Patched SHA-256 : $patchedSha"
 Write-Host ''
